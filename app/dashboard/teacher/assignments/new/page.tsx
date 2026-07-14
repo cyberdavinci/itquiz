@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, ChevronLeft, Check, Plus, Trash2, FileText, ClipboardList, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -114,8 +114,30 @@ export default function NewAssignmentPage() {
   const [type, setType] = useState<AssignmentType>("mcq");
   const [practicalFormat, setPracticalFormat] = useState<PracticalFormat>("web");
   const [instructionFile, setInstructionFile] = useState("");
+  const [instructionFileName, setInstructionFileName] = useState("");
+  const [instructionUploading, setInstructionUploading] = useState(false);
   const [theoryPrompt, setTheoryPrompt] = useState("");
   const [questions, setQuestions] = useState<MCQQuestion[]>([]);
+  const instructionInputRef = useRef<HTMLInputElement>(null);
+
+  async function uploadInstructionFile(file: File) {
+    setInstructionUploading(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/uploads", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Failed to upload instruction file");
+      setInstructionFile(data.url);
+      setInstructionFileName(data.name ?? file.name);
+      toast.success("Instruction file uploaded");
+    } catch (err: any) {
+      setError(err?.message ?? "Failed to upload instruction file");
+    } finally {
+      setInstructionUploading(false);
+    }
+  }
 
   const selectedClass = myClasses.find((c) => c.id === classId);
   const availableModules = selectedClass ? modules.filter((m) => selectedClass.moduleIds.includes(m.id)) : [];
@@ -170,6 +192,10 @@ export default function NewAssignmentPage() {
   }
 
   function publish(asDraft: boolean) {
+    if (instructionUploading) {
+      setError("Please wait for the instruction file to finish uploading.");
+      return;
+    }
     if (validateStep1() || validateStep2()) {
       setError(validateStep1() || validateStep2());
       return;
@@ -332,15 +358,26 @@ export default function NewAssignmentPage() {
                   Instruction File <span className="normal-case font-normal text-slate-400">(PDF, Word — brief for students)</span>
                 </label>
                 <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 flex flex-col items-center gap-2 text-slate-400 cursor-pointer hover:border-teal-400 hover:text-teal-500 transition-all"
-                  onClick={() => setInstructionFile("instruction.pdf")}>
+                  onClick={() => instructionInputRef.current?.click()}>
                   <Upload className="w-8 h-8" />
-                  <p className="text-sm font-medium">{instructionFile || "Click to upload instruction file"}</p>
-                  <p className="text-xs">.pdf, .docx accepted</p>
+                  <p className="text-sm font-medium">
+                    {instructionUploading ? "Uploading…" : instructionFileName || "Click to upload instruction file"}
+                  </p>
+                  <p className="text-xs">.pdf, .docx, .pptx, .xlsx accepted</p>
+                  <input
+                    ref={instructionInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.csv"
+                    className="hidden"
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => { if (e.target.files?.[0]) uploadInstructionFile(e.target.files[0]); }}
+                  />
                 </div>
                 {instructionFile && (
                   <div className="flex items-center gap-2 mt-2 text-sm text-teal-600 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">
-                    <FileText className="w-4 h-4" /> {instructionFile}
-                    <button onClick={() => setInstructionFile("")} className="ml-auto text-xs text-red-500 hover:underline">Remove</button>
+                    <FileText className="w-4 h-4" />
+                    <a href={instructionFile} target="_blank" rel="noreferrer" className="hover:underline break-all">{instructionFileName || instructionFile}</a>
+                    <button onClick={() => { setInstructionFile(""); setInstructionFileName(""); }} className="ml-auto text-xs text-red-500 hover:underline">Remove</button>
                   </div>
                 )}
               </div>

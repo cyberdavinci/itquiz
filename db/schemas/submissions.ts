@@ -35,6 +35,7 @@ export const submissionFiles = pgTable("submission_files", {
   size: integer("size").notNull(),
   type: text("type").notNull(),
   path: text("path").notNull(),
+  url: text("url"),
 });
 
 export const submissionAnswers = pgTable("submission_answers", {

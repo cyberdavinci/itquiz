@@ -82,6 +82,43 @@ export async function uploadPreviewZip(zipBuffer: Buffer) {
   };
 }
 
+const ALLOWED_UPLOAD_PATTERN =
+  /\.(html|htm|css|js|jsx|ts|tsx|json|xml|svg|png|jpg|jpeg|gif|webp|ico|bmp|tiff|woff|woff2|ttf|otf|eot|mp4|webm|ogg|mp3|wav|pdf|txt|md|csv|doc|docx|xls|xlsx|ppt|pptx|zip)$/i;
+
+export function sanitizeFileName(name: string) {
+  const base = name.split(/[\\/]/).pop() ?? name;
+  return base.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 200) || "file";
+}
+
+export async function uploadFile(buffer: Buffer, fileName: string) {
+  const safeName = sanitizeFileName(fileName);
+  if (!ALLOWED_UPLOAD_PATTERN.test(safeName)) {
+    throw new Error(`Unsupported file type: ${safeName}`);
+  }
+
+  const fileId = generateId("file");
+  const key = `uploads/${fileId}/${safeName}`;
+  const client = getR2Client();
+  const bucket = getBucketName();
+  const contentType = mime.lookup(safeName) || "application/octet-stream";
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+    })
+  );
+
+  return {
+    key,
+    name: safeName,
+    contentType,
+    url: getPublicUrl(key),
+  };
+}
+
 export async function deletePreview(prefix: string) {
   const client = getR2Client();
   const bucket = getBucketName();

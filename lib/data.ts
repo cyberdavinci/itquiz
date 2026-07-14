@@ -93,6 +93,7 @@ export interface SubmittedFile {
   size: number;
   type: string;
   path: string;
+  url?: string;
 }
 
 export interface MCQAnswer {

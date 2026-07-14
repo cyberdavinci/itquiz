@@ -4,7 +4,7 @@ import { useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ChevronLeft, Upload, FileText, Download, X,
-  CheckCircle2, AlertCircle, Folder, File
+  CheckCircle2, AlertCircle, Folder, File, Eye
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -69,11 +69,16 @@ export default function SubmitPractical() {
   const classLabel      = cls ? `${cls.code} ${cls.year}` : `${DEMO_ASSIGNMENT.classCode} ${DEMO_ASSIGNMENT.classYear}`;
 
   const isWeb = practicalFormat === "web";
+  const isInstructionUrl = !!instructionFile && /^https?:\/\//i.test(instructionFile);
+  const instructionFileName = isInstructionUrl
+    ? decodeURIComponent(instructionFile.split("/").pop() ?? instructionFile)
+    : instructionFile;
 
   const priorAttempts = submissions.filter((s) => s.assignmentId === assignmentId && s.studentId === authUser?.id).length;
 
   const [files, setFiles]       = useState<SubmittedFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
   const [note, setNote]         = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [error, setError]       = useState("");
@@ -86,19 +91,50 @@ export default function SubmitPractical() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const zipInputRef  = useRef<HTMLInputElement>(null);
 
-  function addFiles(fileList: FileList) {
+  async function uploadOne(file: File): Promise<SubmittedFile | null> {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/uploads", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? `Failed to upload "${file.name}"`);
+    return { name: file.name, size: file.size, type: file.type, path: file.name, url: data.url };
+  }
+
+  async function addFiles(fileList: FileList) {
     const MAX_MB = 50;
-    const newFiles: SubmittedFile[] = [];
+    setError("");
+    const accepted: File[] = [];
     Array.from(fileList).forEach((f) => {
       if (f.size > MAX_MB * 1024 * 1024) {
         setError(`"${f.name}" exceeds the ${MAX_MB} MB limit.`);
         return;
       }
       if (files.find((x) => x.name === f.name)) return; // skip duplicates
-      newFiles.push({ name: f.name, size: f.size, type: f.type, path: f.name });
+      accepted.push(f);
     });
-    setFiles((prev) => [...prev, ...newFiles]);
-    setError("");
+    if (accepted.length === 0) return;
+
+    // Web projects are previewed via the .zip upload; store folder files as
+    // metadata only. Non-web submissions are uploaded so they can be downloaded.
+    if (isWeb) {
+      setFiles((prev) => [
+        ...prev,
+        ...accepted.map((f) => ({ name: f.name, size: f.size, type: f.type, path: f.name })),
+      ]);
+      return;
+    }
+
+    setUploadingFiles(true);
+    try {
+      for (const f of accepted) {
+        const uploaded = await uploadOne(f);
+        if (uploaded) setFiles((prev) => [...prev, uploaded]);
+      }
+    } catch (err: any) {
+      setError(err?.message ?? "Failed to upload file");
+    } finally {
+      setUploadingFiles(false);
+    }
   }
 
   function onDrop(e: React.DragEvent) {
@@ -145,7 +181,9 @@ export default function SubmitPractical() {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (uploadingFiles || previewUploading) { setError("Please wait for uploads to finish."); return; }
     if (files.length === 0) { setError("Please upload at least one file before submitting."); return; }
+    if (isWeb && !previewUrl) { setError("Please upload a .zip preview containing index.html."); return; }
     if (priorAttempts >= attemptLimit) { setError("You have used all allowed attempts."); return; }
 
     addSubmission({
@@ -246,14 +284,27 @@ export default function SubmitPractical() {
             <FileText className="w-5 h-5 text-blue-600 shrink-0" />
             <div>
               <p className="text-sm font-semibold text-blue-800">Assignment Brief</p>
-              <p className="text-xs text-blue-600">{instructionFile}</p>
+              <p className="text-xs text-blue-600 break-all">{instructionFileName}</p>
             </div>
           </div>
-          <button
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-white"
-            style={{ background: "oklch(0.28 0.09 255)" }}>
-            <Download className="w-3.5 h-3.5" /> Download Brief
-          </button>
+          {isInstructionUrl ? (
+            <a
+              href={instructionFile}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap"
+              style={{ background: "oklch(0.28 0.09 255)" }}>
+              <Download className="w-3.5 h-3.5" /> Download Brief
+            </a>
+          ) : (
+            <button
+              disabled
+              title="No file was attached to this brief"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap opacity-50 cursor-not-allowed"
+              style={{ background: "oklch(0.28 0.09 255)" }}>
+              <Download className="w-3.5 h-3.5" /> Download Brief
+            </button>
+          )}
         </div>
       )}
 
@@ -275,8 +326,7 @@ export default function SubmitPractical() {
             ) : previewUrl ? (
               <>
                 <CheckCircle2 className="w-8 h-8 text-green-500" />
-                <span className="text-sm font-semibold text-green-700">Preview ready</span>
-                <span className="text-xs text-green-600 text-center break-all px-4">{previewUrl}</span>
+                <span className="text-sm font-semibold text-green-700">Preview ready — click to replace</span>
               </>
             ) : (
               <>
@@ -288,6 +338,25 @@ export default function SubmitPractical() {
             <input ref={zipInputRef} type="file" accept=".zip" className="hidden" onChange={handleZipInput} />
           </div>
           {previewError && <p className="text-xs text-red-600 mt-2">{previewError}</p>}
+
+          {previewUrl && (
+            <div className="mt-3 rounded-xl border border-slate-200 overflow-hidden bg-white flex flex-col">
+              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <span className="text-xs font-medium text-slate-500 flex items-center gap-1">
+                  <Eye className="w-3.5 h-3.5" /> Live preview of your project
+                </span>
+                <a href={previewUrl} target="_blank" rel="noreferrer" className="text-xs text-indigo-600 hover:underline">
+                  Open in new tab
+                </a>
+              </div>
+              <iframe
+                src={previewUrl}
+                sandbox="allow-scripts"
+                className="w-full border-0 h-72"
+                title="Your project preview"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -321,7 +390,7 @@ export default function SubmitPractical() {
             )}
             <div className="text-center">
               <p className="text-sm font-semibold text-slate-600">
-                {dragging ? "Drop files here" : isWeb ? "Drag & drop your project folder, or click to browse" : "Drag & drop your file, or click to browse"}
+                {uploadingFiles ? "Uploading…" : dragging ? "Drop files here" : isWeb ? "Drag & drop your project folder, or click to browse" : "Drag & drop your file, or click to browse"}
               </p>
               <p className="text-xs text-slate-400 mt-1">
                 {isWeb ? "HTML, CSS, JS files accepted · Max 50 MB total" : "Max 50 MB · Student JS is sandboxed"}
@@ -378,9 +447,10 @@ export default function SubmitPractical() {
 
         <div className="flex gap-3">
           <button type="submit"
-            className="flex-1 py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2"
+            disabled={uploadingFiles || previewUploading}
+            className="flex-1 py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ background: "oklch(0.53 0.12 183)" }}>
-            <Upload className="w-4 h-4" /> Submit Assignment
+            <Upload className="w-4 h-4" /> {uploadingFiles || previewUploading ? "Uploading…" : "Submit Assignment"}
           </button>
           <Link href="/dashboard/student/assignments"
             className="px-6 py-3 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center">
