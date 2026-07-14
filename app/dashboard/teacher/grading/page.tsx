@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -28,23 +28,6 @@ function initials(name: string) {
   return name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
 }
 
-const SAMPLE_CODE = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>CSS Grid Layout</title>
-  <link rel="stylesheet" href="style.css" />
-</head>
-<body>
-  <div class="grid-container">
-    <header class="header">Header</header>
-    <aside class="sidebar">Sidebar</aside>
-    <main class="content">Main Content</main>
-    <footer class="footer">Footer</footer>
-  </div>
-</body>
-</html>`;
-
 export default function TeacherGrading() {
   const router = useRouter();
   const authUser = useAuthStore((s) => s.user);
@@ -64,6 +47,9 @@ export default function TeacherGrading() {
   const [comments, setComments] = useState('');
   const [activeTab, setActiveTab] = useState<TabType>('preview');
   const [activeFile, setActiveFile] = useState(0);
+  const [codeContent, setCodeContent] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
+  const [codeError, setCodeError] = useState('');
 
   const submission = ungradedSubmissions[currentIndex];
   const assignment: Assignment | undefined = submission
@@ -119,6 +105,46 @@ export default function TeacherGrading() {
     }, 400);
   }
 
+  const submissionFiles = submission?.files ?? [];
+  const fileNames = submissionFiles.map((f) => f.name);
+  const activeFileObj = submissionFiles[activeFile];
+
+  const TEXT_EXT = /\.(html|htm|css|js|jsx|ts|tsx|json|xml|svg|txt|md|csv)$/i;
+
+  useEffect(() => {
+    setCodeContent('');
+    setCodeError('');
+    if (activeTab !== 'code' || !activeFileObj) return;
+    if (!activeFileObj.url) {
+      setCodeError('This file was not stored as downloadable content.');
+      return;
+    }
+    if (!TEXT_EXT.test(activeFileObj.name)) {
+      setCodeError('Preview is only available for text-based files. Use the Download tab.');
+      return;
+    }
+    let cancelled = false;
+    setCodeLoading(true);
+    fetch(activeFileObj.url)
+      .then((r) => {
+        if (!r.ok) throw new Error('Failed to load file');
+        return r.text();
+      })
+      .then((text) => {
+        if (!cancelled) setCodeContent(text);
+      })
+      .catch((err) => {
+        if (!cancelled) setCodeError(err?.message ?? 'Failed to load file');
+      })
+      .finally(() => {
+        if (!cancelled) setCodeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, activeFile, submission?.id]);
+
   if (ungradedSubmissions.length === 0) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center text-slate-400">
@@ -128,8 +154,6 @@ export default function TeacherGrading() {
       </div>
     );
   }
-
-  const fileNames = submission?.files.map((f) => f.name) ?? [];
 
   return (
     <div className="min-h-screen" style={{ background: '#F8FAFC' }}>
@@ -226,20 +250,28 @@ export default function TeacherGrading() {
             ) : activeTab === 'download' ? (
               <div className="space-y-3">
                 <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide">Submitted Files — click to download</p>
-                {fileNames.map((f) => (
-                  <div key={f} className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50">
+                {submissionFiles.length === 0 && (
+                  <p className="text-sm text-slate-400">No files were submitted.</p>
+                )}
+                {submissionFiles.map((f) => (
+                  <div key={f.name} className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50">
                     <div className="flex items-center gap-2">
                       <FileCode size={16} className="text-slate-400" />
-                      <span className="text-sm font-mono font-medium text-slate-700">{f}</span>
+                      <span className="text-sm font-mono font-medium text-slate-700">{f.name}</span>
                     </div>
-                    <button className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg text-white"
-                      style={{ background: 'oklch(0.53 0.12 183)' }}>
-                      <Download size={12} /> Download
-                    </button>
+                    {f.url ? (
+                      <a href={f.url} target="_blank" rel="noreferrer" download
+                        className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg text-white"
+                        style={{ background: 'oklch(0.53 0.12 183)' }}>
+                        <Download size={12} /> Download
+                      </a>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Preview only</span>
+                    )}
                   </div>
                 ))}
                 <div className="mt-4 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500">
-                  <strong>Note:</strong> For web submissions use Preview tab; for MS Word/Excel/PDF use Download.
+                  <strong>Note:</strong> Web projects are shown on the Preview tab; individual folder files are not downloadable.
                 </div>
               </div>
             ) : activeTab === 'preview' ? (
@@ -295,9 +327,15 @@ export default function TeacherGrading() {
                     </button>
                   ))}
                 </div>
-                <pre className="rounded-xl bg-slate-900 text-emerald-300 text-xs p-4 overflow-auto font-mono leading-relaxed">
-                  <code>{SAMPLE_CODE}</code>
-                </pre>
+                {codeLoading ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-sm text-slate-500">Loading file…</div>
+                ) : codeError ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-sm text-slate-500">{codeError}</div>
+                ) : (
+                  <pre className="rounded-xl bg-slate-900 text-emerald-300 text-xs p-4 overflow-auto font-mono leading-relaxed">
+                    <code>{codeContent}</code>
+                  </pre>
+                )}
               </div>
             )}
           </div>

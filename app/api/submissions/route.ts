@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json()) as {
       assignmentId: string;
-      files?: { name: string; size: number; type: string; path: string }[];
+      files?: { name: string; size: number; type: string; path: string; url?: string }[];
       note?: string;
       answers?: { questionId: string; selected: string }[];
       mcqScore?: number;
