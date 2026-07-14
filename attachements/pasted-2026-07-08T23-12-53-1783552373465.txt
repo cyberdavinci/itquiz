@@ -1,0 +1,202 @@
+# Design & Build Prompt: IT Institution Learning & Assessment Platform
+
+## Context
+Build a self-hosted learning management and assessment platform for an IT training
+institution (web development school). It replaces manual Google Classroom workflows
+(zipped practical uploads, manual grading) with an integrated system covering
+assignments, quizzes, grading, and academic credentialing.
+
+**Stack:** Next.js full-stack (App Router, using Next.js API routes for the backend —
+no separate Express server), MongoDB (data). Built as a **Progressive Web App**
+(installable on desktop/mobile, offline-aware for key read screens like viewing
+grades or a downloaded certificate).
+
+---
+
+## 1. User Roles & Permissions
+
+| Role | Access |
+|---|---|
+| **Developer** | Full system access. Manages integrations, environment config, feature flags, logs. Not typically involved in academic workflows. |
+| **Admin** | Manages institution: users, classes, cohorts, levels, enrollment, system-wide settings. Can impersonate/support other roles. |
+| **Finance** | Manages fees per level/cohort, payment status, invoices/receipts. Gatekeeper for enrollment status (e.g. certificate/transcript withheld if fees outstanding — configurable). No access to grading or academic content. |
+| **Teacher** | Creates classes, assignments (practical or theory), question banks, grades submissions, views own class rosters and performance. |
+| **Reviewer** | Secondary/independent grading role — reviews flagged submissions (e.g. short-answer questions, disputed grades, plagiarism checks on practicals) before final scores lock. Does not create content. |
+| **Student** | Enrolls in a level/class, submits practicals and quizzes, views own grades, downloads own certificate/transcript once eligible. |
+
+Design as **role-based access control (RBAC)** with a single `roles: []` array per
+user (a person could plausibly be both Teacher and Reviewer). Permissions checked
+server-side per route, not just hidden in UI.
+
+---
+
+## 2. Academic Structure
+
+Three progressive levels:
+
+- **Foundation**
+- **Certificate**
+- **Diploma**
+
+Each level contains multiple **courses/modules**, each course contains multiple
+**classes/cohorts** (a running instance of the course with a teacher and student
+roster), and each class contains multiple **assignments**.
+
+Progression logic: a student typically must complete Foundation before enrolling in
+Certificate, and Certificate before Diploma (configurable per institution policy —
+don't hardcode this, make it a setting).
+
+---
+
+## 3. Assignment Types
+
+### Practical (code submission)
+- Student uploads a folder (HTML/CSS/JS, or later other stacks) via
+  `<input type="file" webkitdirectory multiple>`, preserving relative paths.
+- Uploaded via a Next.js API route (`/app/api/submissions/route.ts`), stored under
+  `{assignmentId}/{studentId}/...` (local volume or object storage — abstracted
+  behind a storage interface so the backing store can change later).
+- Teacher/Reviewer view: sandboxed live preview (`<iframe sandbox="allow-scripts">`,
+  entry file auto-detected as `index.html`) side-by-side with read-only code viewer
+  (syntax-highlighted tabs per file).
+- Manual grading with rubric + comments.
+
+### Theory (quiz)
+- MCQ and short-answer question bank per assignment.
+- MCQ auto-graded on submit; short-answer flagged for manual review (Teacher or
+  Reviewer).
+- Optional timer, randomized question order, single attempt or multiple attempts
+  (configurable).
+
+---
+
+## 4. Certificate & Transcript Generation
+
+### Transcript
+- Auto-compiled per student per level: list of courses taken, assignment/quiz
+  scores, final grade per course, overall GPA or pass/fail status.
+- Generated as PDF, downloadable by student and Admin; Teacher can preview but not
+  alter final published transcript.
+- Include institution letterhead, student ID, level, date range, and a unique
+  verification code.
+
+### Certificate
+- Issued automatically (or on Admin approval — configurable) when a student
+  completes all required courses for a level with passing grades **and** finance
+  status is clear (if that gate is enabled).
+- PDF certificate with: student name, level (Foundation/Certificate/Diploma),
+  course/program title, date of completion, institution seal/signature, and a
+  unique verification ID (ideally with a QR code linking to a public verification
+  page: `yourdomain.com/verify/{certificateId}`).
+- Store issued certificates as immutable records — reissuing should version, not
+  overwrite.
+
+---
+
+## 5. UX / Screen Design by Role
+
+Design should feel like a lightweight product, not a dense admin panel. Keep each
+role's home screen to *one* clear primary action.
+
+- **Student** — Dashboard: enrolled level/courses, upcoming due assignments,
+  recent grades. Assignment view branches by type: practical → folder drop-zone +
+  submission status; theory → quiz-taking flow (one question per screen or a
+  scrollable list, progress bar, submit). Certificates/Transcripts tab: list of
+  issued documents with download + share (verification link) buttons.
+- **Teacher** — Class roster view with submission status per student (not started /
+  submitted / graded) at a glance — this is the highest-traffic screen, so it should
+  load fast and support bulk actions (e.g. "download all," "grade next ungraded").
+  Practical grading screen: preview + code side-by-side with a grade/comment panel
+  that doesn't require leaving the page between students (prev/next navigation).
+- **Reviewer** — A queue view: flagged submissions only, sorted oldest-first,
+  with the same grading UI as Teacher but scoped to only what's assigned to review.
+- **Admin** — Institution overview: enrollment counts per level, pending
+  certificate approvals, user management table. Should surface exceptions
+  (overdue grading, unresolved review queue, finance holds) rather than raw lists.
+- **Finance** — Enrollment list filtered by payment status, with a simple
+  toggle/action to mark paid and unlock the finance gate for that student.
+- **Developer** — Can reuse the Admin shell; add a system-health/config tab
+  rather than a separate UI surface.
+
+**Visual direction:** clean, education-appropriate, not playful/game-like (this is
+an institution, not Kahoot) — think clear typography, generous whitespace,
+status conveyed through color-coded badges (submitted/graded/overdue) rather than
+heavy iconography.
+
+**PWA requirements:**
+- Installable (manifest.json + service worker) on desktop and mobile.
+- Cache-first for static shell and already-viewed content (grades, certificates);
+  network-first for anything submission-related (never let a stale cache make a
+  student think an upload succeeded when it didn't).
+- Offline state should be visible — e.g. a banner when offline, disable submit
+  buttons rather than silently failing.
+
+---
+
+## 6. Core Data Model (starting point)
+
+```
+User { name, email, passwordHash, roles: [], level, status, ... }
+
+Level { name: 'foundation' | 'certificate' | 'diploma', prerequisiteLevelId }
+
+Course { title, levelId, description }
+
+Class { courseId, teacherId, cohortName, studentIds: [], startDate, endDate }
+
+Assignment {
+  classId, title, type: 'practical' | 'theory', dueDate,
+  rubric / passMark
+}
+
+Submission {            // type: practical
+  assignmentId, studentId, files: [{ path, size }],
+  submittedAt, grade, reviewerId, comments
+}
+
+Question {              // type: theory
+  assignmentId, text, type: 'mcq' | 'short',
+  options: [], correctAnswer
+}
+
+QuizAttempt {
+  assignmentId, studentId, answers: [], score,
+  reviewedBy, submittedAt
+}
+
+Enrollment { studentId, levelId, financeStatus, enrolledAt }
+
+Transcript { studentId, levelId, courses: [...], generatedAt, verificationCode }
+
+Certificate {
+  studentId, levelId, issuedAt, verificationCode, pdfUrl, status: 'active' | 'revoked'
+}
+```
+
+---
+
+## 7. Non-Functional Requirements
+
+- File uploads sandboxed and size-limited; validate zip/folder contents server-side
+  (reject executables, oversized payloads).
+- Student-submitted JS must never execute in a context with access to
+  admin/teacher session data — enforce `sandbox="allow-scripts"` without
+  `allow-same-origin` on all preview iframes.
+- Certificates/transcripts should be tamper-evident (verification code + public
+  lookup page) since they're official documents.
+- Audit trail on grade changes (who changed what, when) — important once a
+  Reviewer role exists alongside Teacher.
+- PWA installability and offline behavior as described in section 5.
+
+---
+
+## 8. Suggested Build Order
+
+1. Auth + RBAC (roles above)
+2. Level → Course → Class → Enrollment structure
+3. Practical assignment: upload, storage, sandboxed preview, code viewer, grading
+4. Theory assignment: question bank, quiz-taking UI, auto-grading, manual review queue
+5. Finance module: fee tracking per enrollment
+6. Transcript generation (PDF)
+7. Certificate generation + public verification page
+8. PWA layer (manifest, service worker, offline states)

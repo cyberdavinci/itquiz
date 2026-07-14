@@ -1,0 +1,46 @@
+{
+  "name": "EduTrack — IT Institute LMS",
+  "short_name": "EduTrack",
+  "description": "Learning management and assessment platform for IT institutions",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#1E3A5F",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/next.svg",
+      "sizes": "1280x800",
+      "type": "image/svg+xml",
+      "form_factor": "wide",
+      "label": "EduTrack Dashboard"
+    }
+  ],
+  "categories": ["education", "productivity"],
+  "shortcuts": [
+    {
+      "name": "My Assignments",
+      "url": "/dashboard/student/assignments",
+      "description": "View and submit assignments"
+    },
+    {
+      "name": "My Grades",
+      "url": "/dashboard/student/grades",
+      "description": "Check your grades"
+    }
+  ]
+}
